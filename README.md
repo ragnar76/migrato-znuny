@@ -20,6 +20,7 @@ und Perl 5.40. Die Datenbank war etwa 80 GB groß, die Anhänge lagen darin.
 | `znuny-article-fs.sh` | Verschiebt Anhänge und Roh-Mails aus der DB ins Dateisystem |
 | `znuny-apache.sh` | Stellt den Apache-VirtualHost von `/otrs/` auf `/znuny/` um |
 | `make_db.sh` | Legt die Datenbank und den Benutzer `otrs` an, z. B. vor dem Import eines Dumps |
+| `cleanup_test.sh` | Setzt einen Testlauf zurück: löscht DB, Znuny-Verzeichnisse und Anhänge, `/opt/otrs` zeigt wieder auf OTRS 6 |
 
 Alle Scripte laufen als `root`, schreiben ein Log nach `/var/backups/znuny-migration/`
 und haben oben einen Konfigurationsblock. Lange Läufe am besten in `tmux` oder
@@ -175,6 +176,21 @@ Verzeichnis in die Datensicherung aufnehmen!**
   ```
 
   Das hat den Umzug etwa um den Faktor 5 beschleunigt. Danach wieder auf `1` setzen.
+
+## Testlauf wiederholen
+
+```bash
+bash cleanup_test.sh --dry-run   # zeigt nur an, was passieren würde
+bash cleanup_test.sh             # will zur Bestätigung 'aufräumen' getippt bekommen
+```
+
+Das Script löscht Datenbank und DB-Benutzer, alle `/opt/znuny-*`-Verzeichnisse
+und den Inhalt von `/var/lib/znuny/article`. `/opt/otrs` zeigt danach wieder auf
+die OTRS-6-Installation, und der Apache-VirtualHost kommt aus der ältesten
+Sicherung von `znuny-apache.sh` zurück. Status, Logs und Sicherungen des Laufs
+wandern nach `/var/backups/znuny-migration-archiv-<Zeitstempel>`, so beginnt der
+nächste Lauf wirklich von vorn. Erhalten bleiben die OTRS-6-Installation, die
+heruntergeladenen Tarballs, die MariaDB-Konfiguration und die Perl-Module.
 
 ## Testsystem mit Produktionsdaten
 

@@ -2,7 +2,7 @@
 
 ## Erneuter Durchlauftest mit Hilfe der Scripte
 
-- [ ] Aufräumen vom ersten Durchlauf
+- [ ] Aufräumen vom ersten Durchlauf (`cleanup_test.sh` erledigt alle Unterpunkte inkl. Datenbank)
   - [ ] Application löschen (`/opt/otrs-6.40` und `/opt/znuny-*`, die Symlinks `/opt/otrs` und `/opt/znuny`)
   - [ ] Statusdatei `/var/backups/znuny-migration/migration.state` löschen,
         sonst meldet `znuny-migrate.sh` alle Versionen als „bereits erledigt“
