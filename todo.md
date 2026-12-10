@@ -12,7 +12,7 @@
         Sonst leitet Apache `/otrs/` auf `/znuny/` um, und OTRS 6 ist nicht erreichbar.
 - [ ] Datenbank löschen
 - [ ] Neue Datenbank und neuen User anlegen (`make_db.sh --drop` erledigt das Löschen gleich mit)
-- [ ] Alte OTRS-Datenbank erneut importieren
+- [ ] Alte OTRS-Datenbank erneut importieren (`mysql --max-allowed-packet=1G`, Serverwert vorher prüfen)
 - [ ] **Direkt nach dem Import, noch vor dem ersten Start: Mails sperren**
   - [ ] `Kernel/Config.pm`: `$Self->{'SendmailModule'} = 'Kernel::System::Email::DoNotSendEmail';`
   - [ ] `mysql otrs -e "UPDATE mail_account SET valid_id = 2;"`
@@ -46,7 +46,7 @@
 
 ## Vor dem Produktiv-Lauf
 
-- [ ] MariaDB-Einstellungen auf der Produktion übernehmen (`tmpdir`, `innodb_tmpdir`, `innodb_log_file_size`, `innodb_buffer_pool_size`)
+- [ ] MariaDB-Einstellungen auf der Produktion übernehmen (`tmpdir`, `innodb_tmpdir`, `innodb_log_file_size`, `innodb_buffer_pool_size`, `max_allowed_packet`)
 - [ ] `Net::SAML2` per cpanm installieren
 - [ ] `/var/lib/znuny/article` in die Datensicherung aufnehmen
 - [ ] in `znuny-migrate.sh` `DO_BACKUP=1` und `START_DAEMON=1` setzen

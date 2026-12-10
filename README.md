@@ -32,12 +32,21 @@ und haben oben einen Konfigurationsblock. Lange Läufe am besten in `tmux` oder
    ```bash
    bash make_db.sh            # bricht ab, wenn DB oder Benutzer schon existieren
    bash make_db.sh --drop     # löscht vorher beide (mit Rückfrage)
-   zcat otrs-dump.sql.gz | mysql otrs
+   zcat otrs-dump.sql.gz | mysql --max-allowed-packet=1G otrs
    ```
 
    Das Passwort wird verdeckt abgefragt. Es landet weder in der Shell-History
    noch in der Prozessliste. Die Datenbank wird mit `utf8mb3` angelegt, wie
    OTRS 6 es erwartet. Auf `utf8mb4` stellt später die Migration auf 7.1 um.
+
+   **`max_allowed_packet`:** Liegen die Anhänge in der Datenbank, enthält der Dump
+   Zeilen mit großen BLOBs. Ist das erlaubte Paket zu klein, bricht der Import mit
+   `Got a packet bigger than 'max_allowed_packet' bytes` ab. Der Wert muss auf
+   **beiden Seiten** groß genug sein:
+   - beim Client mit `--max-allowed-packet=1G`, auch schon beim Erstellen des Dumps mit `mysqldump`;
+   - beim Server in der MariaDB-Konfiguration (siehe unten).
+
+   `make_db.sh` prüft den Serverwert und kann ihn bis zum nächsten Neustart hochsetzen.
 
 1. **Anhänge ins Dateisystem, noch unter OTRS 6** (optional, aber sehr zu empfehlen)
 
@@ -154,6 +163,7 @@ Verzeichnis in die Datensicherung aufnehmen!**
   innodb_tmpdir           = /var/lib/mysql-tmp
   innodb_log_file_size    = 2G
   innodb_buffer_pool_size = 4G
+  max_allowed_packet      = 1G    # Import großer Dumps; Znuny verlangt mindestens 64M
   ```
 
   Noch besser: die Anhänge vorher ins Dateisystem verschieben (siehe oben).

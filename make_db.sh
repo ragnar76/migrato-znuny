@@ -7,7 +7,7 @@
 #   bash make_db.sh            # anlegen, bricht ab wenn DB oder User schon existieren
 #   bash make_db.sh --drop     # vorhandene DB + User vorher LÖSCHEN (mit Rückfrage)
 #
-# Danach z.B.:  zcat otrs-dump.sql.gz | mysql otrs
+# Danach z.B.:  zcat otrs-dump.sql.gz | mysql --max-allowed-packet=1G otrs
 set -Eeuo pipefail
 
 # ---- Konfiguration ---------------------------------------------------------
@@ -20,6 +20,11 @@ DB_COLLATION="${DB_COLLATION:-utf8mb3_general_ci}"
 # OTRS/Znuny verbinden sich je nach Config.pm über den Socket (localhost)
 # oder über TCP (127.0.0.1) -> Benutzer für beide Hosts anlegen
 DB_HOSTS=(localhost 127.0.0.1)
+# Größtes Paket, das MariaDB annimmt. Mit Anhängen in der DB enthält der Dump
+# Zeilen mit großen BLOBs – ist der Wert zu klein, bricht der Import mit
+# "Got a packet bigger than 'max_allowed_packet' bytes" ab.
+# Znuny selbst verlangt mindestens 64 MB.
+PACKET="${PACKET:-1G}"
 # ----------------------------------------------------------------------------
 
 DROP=0
@@ -82,7 +87,25 @@ unset pw_sql
 echo
 echo "Angelegt: Datenbank '$DB_NAME' ($DB_CHARSET / $DB_COLLATION), Benutzer '$DB_USER'@{${DB_HOSTS[*]}}"
 mysql -e "SHOW GRANTS FOR '$DB_USER'@'localhost'"
+
+# ---- max_allowed_packet prüfen ---------------------------------------------
+to_bytes() { numfmt --from=iec "$1"; }
+want=$(to_bytes "$PACKET")
+have=$(mysql -N -B -e "SELECT @@GLOBAL.max_allowed_packet")
+echo
+echo "max_allowed_packet des Servers: $(numfmt --to=iec "$have") (empfohlen: $PACKET)"
+if (( have < want )); then
+    echo "Zu klein für den Import eines Dumps mit Anhängen."
+    read -rp "Jetzt für die laufende Instanz auf $PACKET setzen (bis zum Neustart)? [j/y/N] " a
+    if [[ $a =~ ^[jJyY] ]]; then
+        mysql -e "SET GLOBAL max_allowed_packet = $want"
+        echo "Gesetzt. Gilt für alle neuen Verbindungen."
+    fi
+    echo "Dauerhaft in /etc/mysql/mariadb.conf.d/50-server.cnf unter [mariadbd]:"
+    echo "    max_allowed_packet = $PACKET"
+fi
+
 echo
 echo "Nächste Schritte:"
-echo "  1. Dump einspielen:   zcat <dump>.sql.gz | mysql $DB_NAME"
+echo "  1. Dump einspielen:   zcat <dump>.sql.gz | mysql --max-allowed-packet=$PACKET $DB_NAME"
 echo "  2. Passwort in Kernel/Config.pm eintragen: \$Self->{DatabasePw} = '...';"
