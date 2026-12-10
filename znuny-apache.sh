@@ -34,8 +34,14 @@ if ! apachectl configtest; then
     for f in "${FILES[@]}"; do cp -a "$BACKUP/$(basename "$f")" "$f"; done
     exit 1
 fi
-systemctl reload apache2
-echo ">>> Apache neu geladen"
+# Läuft Apache gerade nicht (z.B. mitten in znuny-migrate.sh), gilt die neue
+# Konfiguration beim nächsten Start
+if systemctl is-active -q apache2; then
+    systemctl reload apache2
+    echo ">>> Apache neu geladen"
+else
+    echo ">>> Apache läuft nicht – Konfiguration gilt ab dem nächsten Start"
+fi
 
 echo
 echo "===== SysConfig: Pfade prüfen ====="

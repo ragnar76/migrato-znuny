@@ -2,6 +2,9 @@
 #
 # znuny-migrate.sh – schrittweise Migration OTRS 6.0 -> Znuny 7.5 LTS
 #
+# Vorher (einmal, noch unter OTRS 6, wenn ARTICLE_TO_FS=1):
+#   Anhänge aus der DB ins Dateisystem verschieben (znuny-article-fs.sh)
+#
 # Ablauf pro Version:
 #   1. Dienste stoppen (Webserver, Daemon, Cron)
 #   2. Backup (DB + Konfiguration) mit scripts/backup.pl der AKTUELLEN Version
@@ -10,7 +13,9 @@
 #   5. Rechte setzen, Perl-Module prüfen
 #   6. MigrateToZnunyX_Y.pl der neuen Version ausführen
 #   7. Pakete aktualisieren, Config neu bauen, Cache leeren
-#   8. Dienste starten
+#   8. ab Znuny 7 einmal den Apache-VirtualHost auf /znuny/ umstellen
+#      (znuny-apache.sh, wenn APACHE_HOST gesetzt ist)
+#   9. Dienste starten
 #
 # Der Fortschritt wird in $STATE_FILE gespeichert -> das Script kann nach
 # einem Fehler einfach erneut gestartet werden und macht beim letzten
@@ -19,7 +24,7 @@
 # Aufruf:
 #   ./znuny-migrate.sh download        # nur herunterladen + entpacken
 #   ./znuny-migrate.sh migrate         # alle Schritte, Pause nach jeder Version
-#   ./znuny-migrate.sh migrate --yes   # ohne Pausen
+#   ./znuny-migrate.sh migrate --yes   # ohne Pausen und Rückfragen (autonom)
 #   ./znuny-migrate.sh status          # zeigt, wo man steht
 #
 set -Eeuo pipefail
@@ -59,6 +64,20 @@ DB_CMD=(mysql otrs -N -B -e)
 AUTO_INSTALL_PERL=1
 PERL_INSTALL_OPTIONAL=1                         # auch optionale Module installieren
 PERL_SKIP_PKGS="libdbd-odbc-perl"               # nie installieren (Leerzeichen-getrennt)
+
+# Die Hilfsscripte liegen im selben Verzeichnis wie dieses Script
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# Vor der Migration die Anhänge ins Dateisystem verschieben (znuny-article-fs.sh).
+# Unter OTRS 6 deutlich schneller als später, und die utf8mb4-Umstellung in 7.1
+# muss die großen Anhang-Tabellen dann nicht mehr umschreiben.
+ARTICLE_TO_FS=1
+
+# Hostname des Apache-VirtualHosts, z.B. "znuny.example.com". Gesetzt -> beim
+# ersten Znuny-7-Schritt wird der VirtualHost auf /znuny/ umgestellt
+# (znuny-apache.sh). Leer -> Apache bleibt unverändert. Alternativ beim Aufruf:
+#   APACHE_HOST=znuny.example.com ./znuny-migrate.sh migrate --yes
+APACHE_HOST="${APACHE_HOST:-}"
 
 # ---------------------------------------------------------------------------
 # Hilfsfunktionen
@@ -384,6 +403,8 @@ migrate_step() {
             # Patch-Release ohne eigenes Migrationsscript
             local any; any=$(ls "$new_dir"/scripts/MigrateToZnuny*.pl 2>/dev/null || true)
             warn "$mig nicht vorhanden. Gefunden: ${any:-nichts}. Bitte Release-Notes prüfen."
+            # Mit --yes nicht auf eine Eingabe warten, sondern sicher abbrechen
+            (( ASSUME_YES )) && die "$mig fehlt – Migration angehalten, bitte prüfen"
             read -rp "Ohne DB-Migration weitermachen? [j/y/N] " a; [[ $a =~ ^[jJyY] ]] || die "Abgebrochen"
         fi
         state_mark "$key:dbmigrate"
@@ -407,7 +428,20 @@ migrate_step() {
         state_mark "$key:post"
     fi
 
-    # --- 8. Dienste starten -------------------------------------------------
+    # --- 8. Apache-VirtualHost auf /znuny/ (einmal, ab Znuny 7) -------------
+    if (( ${full%%.*} >= 7 )) && ! state_done "apache"; then
+        if [[ -n $APACHE_HOST ]]; then
+            log "Stelle Apache-VirtualHost $APACHE_HOST auf /znuny/ um"
+            bash "$SCRIPT_DIR/znuny-apache.sh" "$APACHE_HOST" 2>&1 | tee -a "$LOG_FILE"
+            [[ ${PIPESTATUS[0]} -eq 0 ]] || die "znuny-apache.sh fehlgeschlagen"
+            state_mark "apache"
+        else
+            warn "APACHE_HOST leer – VirtualHost bleibt auf /otrs/, Znuny 7 ist unter /znuny/ erreichbar,"
+            warn "sobald 'bash $SCRIPT_DIR/znuny-apache.sh <hostname>' gelaufen ist"
+        fi
+    fi
+
+    # --- 9. Dienste starten -------------------------------------------------
     start_services
     state_mark "$key:done"
     log "===== znuny-${full} fertig ====="
@@ -429,7 +463,22 @@ case $cmd in
         echo "Symlink: ${BASE_DIR}/${LINK_NAME} -> $(current_target)"
         grep ':done$' "$STATE_FILE" || echo "Noch keine Version abgeschlossen." ;;
     migrate)
+        for f in znuny-article-fs.sh znuny-apache.sh; do
+            [[ -f $SCRIPT_DIR/$f ]] || die "$SCRIPT_DIR/$f fehlt – das ganze Repo-Verzeichnis auf den Server kopieren"
+        done
         download_all
+        # Anhänge ins Dateisystem – nur vor dem ersten Znuny-Schritt
+        if (( ARTICLE_TO_FS )) && ! state_done "article-fs"; then
+            if grep -q '^znuny-' "$STATE_FILE"; then
+                warn "Migration läuft schon – Anhänge werden nicht mehr vorab verschoben"
+            else
+                log "Verschiebe Anhänge ins Dateisystem (znuny-article-fs.sh)"
+                yes_arg=(); (( ASSUME_YES )) && yes_arg=(--yes)
+                bash "$SCRIPT_DIR/znuny-article-fs.sh" "${yes_arg[@]}" --no-start 2>&1 | tee -a "$LOG_FILE"
+                [[ ${PIPESTATUS[0]} -eq 0 ]] || die "znuny-article-fs.sh fehlgeschlagen"
+            fi
+            state_mark "article-fs"
+        fi
         for v in "${VERSIONS[@]}"; do
             full=$(resolve_version "$v")
             [[ -n $full ]] || continue

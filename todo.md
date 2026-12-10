@@ -19,12 +19,11 @@
   - [ ] Daemon und Cron nicht starten
   - [ ] prüfen, dass die Einträge in `/etc/hosts` noch da sind
 - [ ] OTRS 6 zum Laufen bringen
-- [ ] Anhänge exportieren (`znuny-article-fs.sh`)
-  - [ ] vorher `innodb_flush_log_at_trx_commit = 2` setzen (nur auf dem Dev-System), danach wieder `1`
-  - [ ] verwaiste Anhänge aufräumen (Artikel ohne Ticket), dann `OPTIMIZE TABLE`; macht das Script jetzt selbst
-- [ ] Auf Znuny 7.5.x upgraden (`znuny-migrate.sh`)
-- [ ] Irgendwo zwischendrin den Link von otrs auf znuny ändern (`/opt/otrs -> /opt/znuny`)
-- [ ] Apache umstellen (`znuny-apache.sh <hostname>`)
+- [ ] Repo-Verzeichnis auf den Server kopieren (die Scripte rufen sich gegenseitig auf)
+- [ ] Autonomer Lauf: `APACHE_HOST=<hostname> bash znuny-migrate.sh migrate --yes`
+  - Anhänge exportieren inkl. Flush-Einstellung, verwaiste Anhänge, `OPTIMIZE TABLE`
+  - Upgrade bis Znuny 7.5.x, Symlinks `/opt/otrs` und `/opt/znuny`
+  - Apache-Umstellung beim ersten Znuny-7-Schritt
 - [ ] `CheckAllStorageBackends` wieder ausschalten
 - [ ] Browsertest: Login, alte und neue Tickets, Dateianhänge (PDF, DOCX), FAQ, Survey
 - [ ] **Dauer jeder Phase notieren** (Import, Anhang-Export, jede Migrationsstufe)

@@ -8,6 +8,10 @@
 # Aufruf als root, am besten in tmux:
 #   bash znuny-article-fs.sh           # Wartungsfenster: Apache + Daemon aus
 #   bash znuny-article-fs.sh --live    # im laufenden Betrieb (Produktion)
+#   bash znuny-article-fs.sh --yes     # ohne Rückfragen (verwaiste Datensätze
+#                                      # werden gesichert und gelöscht)
+#   --no-start                         # Apache danach nicht wieder starten
+#                                      # (so ruft znuny-migrate.sh das Script auf)
 set -Eeuo pipefail
 
 # ---- Konfiguration ---------------------------------------------------------
@@ -21,11 +25,22 @@ DB="otrs"
 # ACHTUNG: Nach dem Umzug nicht mehr ändern – die Pfade hängen daran.
 ARTICLE_DIR="/var/lib/znuny/article"
 OPTIMIZE_TABLES=1          # danach Tabellen verkleinern (Platz freigeben)
+# innodb_flush_log_at_trx_commit während des Umzugs auf 2 setzen und danach
+# zurücksetzen. Macht StorageSwitch um ein Vielfaches schneller; bei einem
+# Absturz des DB-Servers geht höchstens die letzte Sekunde verloren.
+FAST_FLUSH=1
 LOG="/var/backups/znuny-migration/article-fs-$(date +%Y%m%d-%H%M%S).log"
 # ----------------------------------------------------------------------------
 
-LIVE=0
-[[ ${1:-} == --live ]] && LIVE=1
+LIVE=0 YES=0 NO_START=0
+for arg in "$@"; do
+    case $arg in
+        --live)     LIVE=1 ;;
+        --yes)      YES=1 ;;
+        --no-start) NO_START=1 ;;
+        *) echo "Unbekannte Option: $arg (erlaubt: --live --yes --no-start)" >&2; exit 2 ;;
+    esac
+done
 
 if [[ -z $HOME_DIR ]]; then
     for d in /opt/znuny /opt/otrs; do [[ -d $d/bin ]] && { HOME_DIR=$d; break; }; done
@@ -53,6 +68,8 @@ trap 'die "Abbruch in Zeile $LINENO: $BASH_COMMAND"' ERR
 console() { su -s /bin/bash -c "cd '$HOME_DIR' && $CONSOLE $*" "$OTRS_USER"; }
 sql()     { mysql "$DB" -N -B -e "$1"; }
 gb()      { awk '{printf "%.2f", $1/1024/1024/1024}'; }
+confirm() { (( YES )) && { log "$1 -> ja (--yes)"; return 0; }
+            local a; read -rp ">>> $1 [j/y/N] " a; [[ $a =~ ^[jJyY] ]]; }
 read_setting() { console "Admin::Config::Read --setting-name $1" | grep -v -e '^Gathering' -e '^Done' -e '^$'; }
 
 [[ $EUID -eq 0 ]] || die "Bitte als root ausführen"
@@ -82,8 +99,18 @@ log "Frei unter $ARTICLE_DIR: $(gb <<<"$FREE_BYTES") GB"
 (( FREE_BYTES > DATA_BYTES * 2 )) || die "Zu wenig Platz (Faustregel: doppelte Datenmenge frei)"
 
 echo
-read -rp ">>> Anhänge jetzt nach $ARTICLE_DIR verschieben? [j/y/N] " a
-[[ $a =~ ^[jJyY] ]] || { log "Abgebrochen"; exit 0; }
+confirm "Anhänge jetzt nach $ARTICLE_DIR verschieben?" || { log "Abgebrochen"; exit 0; }
+
+if (( FAST_FLUSH )); then
+    OLD_FLUSH=$(sql "SELECT @@GLOBAL.innodb_flush_log_at_trx_commit")
+    if [[ $OLD_FLUSH != 2 ]]; then
+        log "Setze innodb_flush_log_at_trx_commit = 2 (vorher $OLD_FLUSH, wird am Ende zurückgesetzt)"
+        sql "SET GLOBAL innodb_flush_log_at_trx_commit = 2"
+        # auch bei Abbruch zurücksetzen
+        trap 'sql "SET GLOBAL innodb_flush_log_at_trx_commit = $OLD_FLUSH" \
+                  && echo "innodb_flush_log_at_trx_commit wieder $OLD_FLUSH"' EXIT
+    fi
+fi
 
 # ---- 2. Dienste stoppen (nur Wartungsfenster) ------------------------------
 if (( ! LIVE )); then
@@ -146,8 +173,7 @@ if (( ATT_LEFT > 0 || PLAIN_LEFT > 0 )); then
              WHERE t.id IS NULL GROUP BY a.id, a.ticket_id, a.create_time
              ORDER BY a.create_time LIMIT 20" | sed 's/^/    /'
         ORPHAN_DUMP="$(dirname "$LOG")/verwaiste-anhaenge-$(date +%Y%m%d-%H%M%S).sql.gz"
-        read -rp ">>> Verwaiste Datensätze sichern ($ORPHAN_DUMP) und löschen? [j/y/N] " a
-        if [[ $a =~ ^[jJyY] ]]; then
+        if confirm "Verwaiste Datensätze sichern ($ORPHAN_DUMP) und löschen?"; then
             # Nur noch Reste in den Tabellen -> komplette Tabellen sichern ist klein
             mysqldump --single-transaction --no-create-info "$DB" \
                 article_data_mime_attachment article_data_mime_plain | gzip > "$ORPHAN_DUMP"
@@ -181,7 +207,7 @@ fi
 
 # ---- 7. Dienste starten ----------------------------------------------------
 console "Maint::Cache::Delete"
-if (( ! LIVE )); then
+if (( ! LIVE && ! NO_START )); then
     systemctl start "$WEB_SERVICE"
     log "Daemon bleibt aus – bei Bedarf: su -s /bin/bash -c '$DAEMON start' $OTRS_USER"
 fi
