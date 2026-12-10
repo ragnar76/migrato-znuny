@@ -35,8 +35,15 @@ nur einzelne Dateien. Lange Läufe am besten in `tmux` oder
    ```bash
    bash make_db.sh            # bricht ab, wenn DB oder Benutzer schon existieren
    bash make_db.sh --drop     # löscht vorher beide (mit Rückfrage)
-   zcat otrs-dump.sql.gz | mysql --max-allowed-packet=1G otrs
+   pv DatabaseBackup.sql | mysql --max-allowed-packet=1G otrs
    ```
+
+   `pv` (`apt-get install pv`) zeigt Fortschritt und Restzeit des Imports. Ein Dump
+   aus `scripts/backup.pl` mit `-c` ist gepackt, dann
+   `pv DatabaseBackup.sql.gz | gunzip | mysql --max-allowed-packet=1G otrs`. Bei
+   großen Datenbanken lohnt sich das Packen kaum: Es dauert lange und spart beim
+   Import nichts. Bleibt `pv` zwischendurch stehen, baut MariaDB gerade die Indizes
+   einer großen Tabelle auf.
 
    Das Passwort wird verdeckt abgefragt. Es landet weder in der Shell-History
    noch in der Prozessliste. Die Datenbank wird mit `utf8mb3` angelegt, wie

@@ -7,7 +7,8 @@
 #   bash make_db.sh            # anlegen, bricht ab wenn DB oder User schon existieren
 #   bash make_db.sh --drop     # vorhandene DB + User vorher LÖSCHEN (mit Rückfrage)
 #
-# Danach z.B.:  zcat otrs-dump.sql.gz | mysql --max-allowed-packet=1G otrs
+# Danach z.B.:  pv DatabaseBackup.sql | mysql --max-allowed-packet=1G otrs
+#   (pv zeigt Fortschritt und Restzeit; gepackt: pv dump.sql.gz | gunzip | mysql ...)
 set -Eeuo pipefail
 
 # ---- Konfiguration ---------------------------------------------------------
@@ -107,5 +108,6 @@ fi
 
 echo
 echo "Nächste Schritte:"
-echo "  1. Dump einspielen:   zcat <dump>.sql.gz | mysql --max-allowed-packet=$PACKET $DB_NAME"
+echo "  1. Dump einspielen:   pv <dump>.sql | mysql --max-allowed-packet=$PACKET $DB_NAME"
+echo "     (gepackt: pv <dump>.sql.gz | gunzip | mysql ...; pv fehlt? apt-get install pv)"
 echo "  2. Passwort in Kernel/Config.pm eintragen: \$Self->{DatabasePw} = '...';"
