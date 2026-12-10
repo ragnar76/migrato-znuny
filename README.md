@@ -1,0 +1,169 @@
+# migrato-znuny
+
+Bash-Scripte für die schrittweise Migration von **OTRS 6.0** auf **Znuny 7.5 LTS**
+über alle Zwischenversionen:
+
+```
+OTRS 6.0.x → Znuny 6.1 → 6.2 → 6.3 → 6.4 → 6.5 LTS → 7.0 → 7.1 → 7.2 → 7.3 → 7.5 LTS
+```
+
+Entwickelt und getestet auf Debian 13 (trixie) mit Apache 2 + mod_perl, MariaDB 11.8
+und Perl 5.40. Die Datenbank war etwa 80 GB groß, die Anhänge lagen darin.
+
+> **Ohne Gewähr.** Vorher eine Probe-Migration auf einer Kopie fahren und Backups machen.
+
+## Die Scripte
+
+| Script | Zweck |
+|---|---|
+| `znuny-migrate.sh` | Lädt alle Versionen herunter und migriert Version für Version |
+| `znuny-article-fs.sh` | Verschiebt Anhänge und Roh-Mails aus der DB ins Dateisystem |
+| `znuny-apache.sh` | Stellt den Apache-VirtualHost von `/otrs/` auf `/znuny/` um |
+
+Alle Scripte laufen als `root`, schreiben ein Log nach `/var/backups/znuny-migration/`
+und haben oben einen Konfigurationsblock. Lange Läufe am besten in `tmux` oder
+`screen` starten, damit ein Verbindungsabbruch sie nicht beendet.
+
+## Empfohlener Ablauf
+
+1. **Anhänge ins Dateisystem, noch unter OTRS 6** (optional, aber sehr zu empfehlen)
+
+   ```bash
+   bash znuny-article-fs.sh --live
+   ```
+
+   Liegen die Anhänge in der Datenbank, muss die utf8mb4-Umstellung in Znuny 7.1
+   die Anhang-Tabelle per `ALTER TABLE` komplett neu aufbauen. Bei großen
+   Datenbanken dauert das Stunden und braucht viel Platz im temporären Verzeichnis.
+   Ziehen die Anhänge vorher ins Dateisystem um, sind die Tabellen fast leer und die
+   Migration wird viel schneller. Mit `--live` geht der Umzug im laufenden Betrieb,
+   auch Tage vor dem Migrationstermin. Ohne `--live` werden Apache und Daemon gestoppt.
+
+2. **Migration**
+
+   ```bash
+   bash znuny-migrate.sh download    # alle Versionen laden und entpacken
+   bash znuny-migrate.sh migrate     # Version für Version, mit Pause dazwischen
+   bash znuny-migrate.sh status      # Stand anzeigen
+   ```
+
+   Nach einem Fehler einfach erneut starten. Das Script merkt sich jeden
+   erledigten Teilschritt und macht dort weiter.
+
+3. **Apache umstellen**
+
+   ```bash
+   bash znuny-apache.sh znuny.example.com
+   ```
+
+## Was `znuny-migrate.sh` pro Version macht
+
+1. Apache, Daemon und Cron stoppen
+2. optional Backup mit `scripts/backup.pl` (`DO_BACKUP=1`)
+3. Konfiguration übernehmen: `Config.pm`, `TicketCounter.log`, die generierten
+   `Kernel/Config/Files/ZZZ*.pm` und eigene Config-Dateien
+4. Symlink `/opt/otrs` atomar auf die neue Version umbiegen
+5. `var/`-Verzeichnisse anlegen, Rechte setzen, fehlende Perl-Module per `apt` nachinstallieren
+6. Dateien installierter Pakete (z. B. FAQ, Survey) in die neue Version kopieren
+7. `scripts/MigrateToZnunyX_Y.pl` ausführen
+8. Pakete aktualisieren (`UpgradeAll` + `ReinstallAll`), Config neu bauen, Cache leeren
+9. Apache starten. Daemon und Cron nur, wenn `START_DAEMON=1` gesetzt ist.
+
+## Was `znuny-article-fs.sh` macht
+
+1. Bestandsaufnahme: Anzahl und Größe der Daten, freier Platz
+2. SysConfig setzen, und zwar in dieser Reihenfolge:
+   - `CheckAllStorageBackends` an, damit Znuny in DB und Dateisystem sucht
+   - Zielverzeichnis (`ArticleDataDir`)
+   - `ArticleStorageFS` als Speicher-Backend
+3. `Admin::Article::StorageSwitch` ausführen. Der Befehl kopiert jeden Artikel
+   und löscht ihn erst danach aus der DB.
+4. Kontrolle: Was liegt noch in der DB?
+5. `OPTIMIZE TABLE`, um den Platz in der DB freizugeben
+
+Das Script erkennt selbst, ob es unter OTRS 6 (`bin/otrs.*.pl`) oder Znuny 7
+(`bin/znuny.*.pl`) läuft. Ab Znuny 7.5 übergibt es `--source`, das neuere
+Versionen verlangen.
+
+Das Zielverzeichnis ist standardmäßig `/var/lib/znuny/article`. Es liegt bewusst
+außerhalb der Versionsverzeichnisse, so müssen künftige Updates die Anhänge
+nicht mitkopieren. **Den Pfad nach dem Umzug nicht mehr ändern, und das
+Verzeichnis in die Datensicherung aufnehmen!**
+
+## Stolpersteine (alle in den Scripten berücksichtigt)
+
+- **Znuny 7 benennt um:** `bin/znuny.*.pl` statt `bin/otrs.*.pl`.
+  `SetPermissions.pl` will `--znuny-user` statt `--otrs-user`.
+- **Znuny 7 erwartet `/opt/znuny`.** Ohne diesen Pfad startet Apache stumm nicht,
+  weil `apache2-perl-startup.pl` `/opt/znuny` in `@INC` einträgt. Das Script legt
+  den Symlink `/opt/znuny → /opt/otrs` an.
+- **URLs ändern sich:** `/znuny/` und `/znuny-web/` statt `/otrs/` und `/otrs-web/`
+  (siehe `znuny-apache.sh`).
+- **`apache2-httpd.include.conf` darf nicht in einem `<VirtualHost>` stehen.** Sonst
+  bricht Apache mit `MaxRequestsPerChild cannot occur within <VirtualHost>` ab.
+  Abhilfe: global einbinden, zum Beispiel so:
+
+  ```bash
+  ln -s /opt/otrs/scripts/apache2-httpd.include.conf /etc/apache2/conf-available/zzz_znuny.conf
+  a2enconf zzz_znuny
+  ```
+
+- **Die generierten `ZZZ*.pm` müssen mit in die neue Version.** Sonst fehlt die
+  SysConfig, und die 7.2-Migration bricht mit
+  `Can't use an undefined value as a HASH reference … CommunicationChannel.pm` ab.
+- **Paketdateien** (FAQ usw.) liegen im Versionsverzeichnis. Sie müssen *vor* der
+  DB-Migration kopiert werden, sonst bricht z. B. die 6.3-Migration mit
+  `Can't locate Kernel/System/DynamicField/ObjectType/FAQ.pm` ab.
+- **`Package::RepositoryList … Its not an array!`** lässt sich beheben mit:
+
+  ```bash
+  Admin::Config::Update --setting-name Package::RepositoryList --reset
+  ```
+- **Znuny 7.3 braucht `Net::SAML2`.** Das gibt es unter Debian trixie nicht als
+  Paket, also per CPAN installieren:
+
+  ```bash
+  apt-get install cpanminus build-essential libxml2-dev libssl-dev
+  cpanm Net::SAML2
+  ```
+- **utf8mb4-Umstellung in 7.1 mit MariaDB:** Die temporären Dateien gehen nach
+  `tmpdir`, nicht nach `innodb_tmpdir`. Liegt `/tmp` im RAM (tmpfs), läuft es voll:
+  `Error 168` bzw. `errno 28`. Abhilfe in der MariaDB-Konfiguration:
+
+  ```ini
+  [mariadbd]
+  tmpdir                  = /var/lib/mysql-tmp
+  innodb_tmpdir           = /var/lib/mysql-tmp
+  innodb_log_file_size    = 2G
+  innodb_buffer_pool_size = 4G
+  ```
+
+  Noch besser: die Anhänge vorher ins Dateisystem verschieben (siehe oben).
+- **`StorageSwitch` ist langsam bei vielen kleinen Anhängen.** Auf einem
+  Testsystem hilft für die Dauer des Umzugs:
+
+  ```bash
+  mysql -e "SET GLOBAL innodb_flush_log_at_trx_commit = 2;"
+  ```
+
+  Das hat den Umzug etwa um den Faktor 5 beschleunigt. Danach wieder auf `1` setzen.
+
+## Testsystem mit Produktionsdaten
+
+Wer auf einer Kopie der Produktion testet, sollte verhindern, dass das Testsystem
+Mails abruft oder verschickt:
+
+- In `Kernel/Config.pm`:
+
+  ```perl
+  $Self->{'SendmailModule'} = 'Kernel::System::Email::DoNotSendEmail';
+  ```
+- Mailkonten deaktivieren:
+
+  ```bash
+  mysql otrs -e "UPDATE mail_account SET valid_id = 2;"
+  ```
+- In `znuny-migrate.sh` `START_DAEMON=0` lassen. Das ist die Voreinstellung.
+- Optional die Mailserver in `/etc/hosts` auf `127.0.0.1` umleiten.
+
+Vor dem Produktivbetrieb müssen diese Sperren wieder raus.
