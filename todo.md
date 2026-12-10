@@ -11,7 +11,7 @@
         (Sicherung unter `/var/backups/znuny-migration/apache-20261210-054941/`).
         Sonst leitet Apache `/otrs/` auf `/znuny/` um, und OTRS 6 ist nicht erreichbar.
 - [ ] Datenbank löschen
-- [ ] Neue Datenbank und neuen User anlegen
+- [ ] Neue Datenbank und neuen User anlegen (`make_db.sh --drop` erledigt das Löschen gleich mit)
 - [ ] Alte OTRS-Datenbank erneut importieren
 - [ ] **Direkt nach dem Import, noch vor dem ersten Start: Mails sperren**
   - [ ] `Kernel/Config.pm`: `$Self->{'SendmailModule'} = 'Kernel::System::Email::DoNotSendEmail';`
@@ -21,7 +21,7 @@
 - [ ] OTRS 6 zum Laufen bringen
 - [ ] Anhänge exportieren (`znuny-article-fs.sh`)
   - [ ] vorher `innodb_flush_log_at_trx_commit = 2` setzen (nur auf dem Dev-System), danach wieder `1`
-  - [ ] verwaiste Anhänge aufräumen (Artikel ohne Ticket), dann `OPTIMIZE TABLE`
+  - [ ] verwaiste Anhänge aufräumen (Artikel ohne Ticket), dann `OPTIMIZE TABLE`; macht das Script jetzt selbst
 - [ ] Auf Znuny 7.5.x upgraden (`znuny-migrate.sh`)
 - [ ] Irgendwo zwischendrin den Link von otrs auf znuny ändern (`/opt/otrs -> /opt/znuny`)
 - [ ] Apache umstellen (`znuny-apache.sh <hostname>`)

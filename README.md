@@ -19,12 +19,25 @@ und Perl 5.40. Die Datenbank war etwa 80 GB groß, die Anhänge lagen darin.
 | `znuny-migrate.sh` | Lädt alle Versionen herunter und migriert Version für Version |
 | `znuny-article-fs.sh` | Verschiebt Anhänge und Roh-Mails aus der DB ins Dateisystem |
 | `znuny-apache.sh` | Stellt den Apache-VirtualHost von `/otrs/` auf `/znuny/` um |
+| `make_db.sh` | Legt die Datenbank und den Benutzer `otrs` an, z. B. vor dem Import eines Dumps |
 
 Alle Scripte laufen als `root`, schreiben ein Log nach `/var/backups/znuny-migration/`
 und haben oben einen Konfigurationsblock. Lange Läufe am besten in `tmux` oder
 `screen` starten, damit ein Verbindungsabbruch sie nicht beendet.
 
 ## Empfohlener Ablauf
+
+0. **Datenbank anlegen** (nur für einen Testaufbau mit Dump)
+
+   ```bash
+   bash make_db.sh            # bricht ab, wenn DB oder Benutzer schon existieren
+   bash make_db.sh --drop     # löscht vorher beide (mit Rückfrage)
+   zcat otrs-dump.sql.gz | mysql otrs
+   ```
+
+   Das Passwort wird verdeckt abgefragt. Es landet weder in der Shell-History
+   noch in der Prozessliste. Die Datenbank wird mit `utf8mb3` angelegt, wie
+   OTRS 6 es erwartet. Auf `utf8mb4` stellt später die Migration auf 7.1 um.
 
 1. **Anhänge ins Dateisystem, noch unter OTRS 6** (optional, aber sehr zu empfehlen)
 
@@ -79,7 +92,12 @@ und haben oben einen Konfigurationsblock. Lange Läufe am besten in `tmux` oder
 3. `Admin::Article::StorageSwitch` ausführen. Der Befehl kopiert jeden Artikel
    und löscht ihn erst danach aus der DB.
 4. Kontrolle: Was liegt noch in der DB?
-5. `OPTIMIZE TABLE`, um den Platz in der DB freizugeben
+5. Verwaiste Datensätze aufräumen. Das sind Anhänge von Artikeln, deren Ticket
+   nicht mehr existiert. `StorageSwitch` geht Ticket für Ticket vor und findet
+   sie deshalb nie. Das Script zeigt sie an und sichert sie nach Rückfrage in
+   ein Dump. Dann löscht es sie.
+6. `OPTIMIZE TABLE`, um den Platz in der DB freizugeben. Das geschieht nur,
+   wenn danach nichts mehr in der DB liegt.
 
 Das Script erkennt selbst, ob es unter OTRS 6 (`bin/otrs.*.pl`) oder Znuny 7
 (`bin/znuny.*.pl`) läuft. Ab Znuny 7.5 übergibt es `--source`, das neuere

@@ -122,12 +122,47 @@ START=$(date +%s)
 console "Admin::Article::StorageSwitch $SWITCH_ARGS"
 log "StorageSwitch fertig nach $(( ($(date +%s) - START) / 60 )) Minuten"
 
-# ---- 5. Kontrolle ----------------------------------------------------------
-ATT_LEFT=$(sql "SELECT COUNT(*) FROM article_data_mime_attachment")
-PLAIN_LEFT=$(sql "SELECT COUNT(*) FROM article_data_mime_plain")
+# ---- 5. Kontrolle + verwaiste Datensätze ----------------------------------
+# StorageSwitch geht Ticket für Ticket vor. Artikel, deren Ticket nicht mehr
+# existiert (z.B. Tickets gelöscht, Artikel aber nicht), findet er nie. Diese
+# "verwaisten" Anhänge sind in der Oberfläche nicht erreichbar -> Datenmüll.
+ORPHAN_JOIN="LEFT JOIN article a ON a.id = x.article_id LEFT JOIN ticket t ON t.id = a.ticket_id"
+count_left()   { sql "SELECT COUNT(*) FROM $1"; }
+count_orphan() { sql "SELECT COUNT(*) FROM $1 x $ORPHAN_JOIN WHERE t.id IS NULL"; }
+
+ATT_LEFT=$(count_left article_data_mime_attachment)
+PLAIN_LEFT=$(count_left article_data_mime_plain)
 FILES=$(find "$ARTICLE_DIR" -type f | wc -l)
 log "Noch in der DB: $ATT_LEFT Anhänge, $PLAIN_LEFT Roh-Mails"
 log "Im Dateisystem: $FILES Dateien, $(du -sh "$ARTICLE_DIR" | cut -f1)"
+
+if (( ATT_LEFT > 0 || PLAIN_LEFT > 0 )); then
+    ATT_ORPHAN=$(count_orphan article_data_mime_attachment)
+    PLAIN_ORPHAN=$(count_orphan article_data_mime_plain)
+    log "Davon verwaist (Artikel oder Ticket existiert nicht mehr): $ATT_ORPHAN Anhänge, $PLAIN_ORPHAN Roh-Mails"
+    if (( ATT_ORPHAN > 0 || PLAIN_ORPHAN > 0 )); then
+        sql "SELECT a.id AS artikel, a.ticket_id, a.create_time, COUNT(*) AS anhaenge
+             FROM article_data_mime_attachment x $ORPHAN_JOIN
+             WHERE t.id IS NULL GROUP BY a.id, a.ticket_id, a.create_time
+             ORDER BY a.create_time LIMIT 20" | sed 's/^/    /'
+        ORPHAN_DUMP="$(dirname "$LOG")/verwaiste-anhaenge-$(date +%Y%m%d-%H%M%S).sql.gz"
+        read -rp ">>> Verwaiste Datensätze sichern ($ORPHAN_DUMP) und löschen? [j/y/N] " a
+        if [[ $a =~ ^[jJyY] ]]; then
+            # Nur noch Reste in den Tabellen -> komplette Tabellen sichern ist klein
+            mysqldump --single-transaction --no-create-info "$DB" \
+                article_data_mime_attachment article_data_mime_plain | gzip > "$ORPHAN_DUMP"
+            log "Gesichert: $ORPHAN_DUMP ($(du -h "$ORPHAN_DUMP" | cut -f1))"
+            sql "DELETE x FROM article_data_mime_attachment x $ORPHAN_JOIN WHERE t.id IS NULL"
+            sql "DELETE x FROM article_data_mime_plain x $ORPHAN_JOIN WHERE t.id IS NULL"
+            ATT_LEFT=$(count_left article_data_mime_attachment)
+            PLAIN_LEFT=$(count_left article_data_mime_plain)
+            log "Nach dem Aufräumen noch in der DB: $ATT_LEFT Anhänge, $PLAIN_LEFT Roh-Mails"
+        else
+            log "Verwaiste Datensätze bleiben in der DB"
+        fi
+    fi
+fi
+
 if (( ATT_LEFT > 0 || PLAIN_LEFT > 0 )); then
     warn "Es liegen noch Daten in der DB – Log prüfen, ggf. erneut mit --tolerant laufen lassen."
     warn "Tabellen werden deshalb NICHT verkleinert."
