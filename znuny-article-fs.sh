@@ -10,6 +10,9 @@
 #   bash znuny-article-fs.sh --live    # im laufenden Betrieb (Produktion)
 #   bash znuny-article-fs.sh --yes     # ohne Rückfragen (verwaiste Datensätze
 #                                      # werden gesichert und gelöscht)
+#   --tolerant                         # Artikel, die beim Kopieren scheitern, in der
+#                                      # DB lassen und weitermachen (CheckAllStorageBackends
+#                                      # bleibt an, damit sie lesbar bleiben)
 #   --no-start                         # Apache danach nicht wieder starten
 #                                      # (so ruft znuny-migrate.sh das Script auf)
 set -Eeuo pipefail
@@ -32,13 +35,14 @@ FAST_FLUSH=1
 LOG="/var/backups/znuny-migration/article-fs-$(date +%Y%m%d-%H%M%S).log"
 # ----------------------------------------------------------------------------
 
-LIVE=0 YES=0 NO_START=0
+LIVE=0 YES=0 NO_START=0 TOLERANT=0
 for arg in "$@"; do
     case $arg in
         --live)     LIVE=1 ;;
         --yes)      YES=1 ;;
         --no-start) NO_START=1 ;;
-        *) echo "Unbekannte Option: $arg (erlaubt: --live --yes --no-start)" >&2; exit 2 ;;
+        --tolerant) TOLERANT=1 ;;
+        *) echo "Unbekannte Option: $arg (erlaubt: --live --yes --tolerant --no-start)" >&2; exit 2 ;;
     esac
 done
 
@@ -79,6 +83,10 @@ SWITCH_HELP=$(console "Admin::Article::StorageSwitch --help") \
 # Neuere Znuny-Versionen verlangen --source, OTRS 6 kennt die Option nicht
 SWITCH_ARGS="--target ArticleStorageFS"
 grep -q -- '--source' <<<"$SWITCH_HELP" && SWITCH_ARGS+=" --source ArticleStorageDB"
+# OTRS 6 meldet bei manchen Anhängen "Corrupt file" (Prüfsumme nach dem Kopieren
+# stimmt nicht) und bricht ab; Znuny 7.5 verschiebt dieselben Daten fehlerfrei.
+# Mit --tolerant bleiben solche Artikel in der DB und werden später verschoben.
+(( TOLERANT )) && SWITCH_ARGS+=" --tolerant"
 
 # ---- 1. Bestandsaufnahme ---------------------------------------------------
 log "System: $(readlink -f "$HOME_DIR") ($PREFIX.Console.pl), Modus: $( ((LIVE)) && echo 'laufender Betrieb' || echo 'Wartungsfenster')"
@@ -148,6 +156,10 @@ log "Fortschritt in einem 2. Fenster: watch -n 60 'du -sh $ARTICLE_DIR; df -h /'
 START=$(date +%s)
 console "Admin::Article::StorageSwitch $SWITCH_ARGS"
 log "StorageSwitch fertig nach $(( ($(date +%s) - START) / 60 )) Minuten"
+if (( TOLERANT )); then
+    FAILED=$(grep -c 'Corrupt file' "$LOG" || true)
+    (( FAILED == 0 )) || warn "$FAILED Anhänge übersprungen (Corrupt file) – bleiben in der DB, siehe $LOG"
+fi
 
 # ---- 5. Kontrolle + verwaiste Datensätze ----------------------------------
 # StorageSwitch geht Ticket für Ticket vor. Artikel, deren Ticket nicht mehr
@@ -190,7 +202,8 @@ if (( ATT_LEFT > 0 || PLAIN_LEFT > 0 )); then
 fi
 
 if (( ATT_LEFT > 0 || PLAIN_LEFT > 0 )); then
-    warn "Es liegen noch Daten in der DB – Log prüfen, ggf. erneut mit --tolerant laufen lassen."
+    warn "Es liegen noch Daten in der DB. CheckAllStorageBackends bleibt an, damit sie lesbar bleiben."
+    warn "Nach dem Update auf Znuny 7.5 dieses Script erneut laufen lassen (znuny-migrate.sh macht das selbst)."
     warn "Tabellen werden deshalb NICHT verkleinert."
     OPTIMIZE_TABLES=0
 fi

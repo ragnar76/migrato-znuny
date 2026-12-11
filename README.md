@@ -88,7 +88,8 @@ nur einzelne Dateien. Lange Läufe am besten in `tmux` oder
    auch Tage vor dem Migrationstermin. Ohne `--live` werden Apache und Daemon gestoppt.
    `--yes` beantwortet alle Rückfragen mit Ja.
 
-   Ist der Umzug schon erledigt, `ARTICLE_TO_FS=0` in `znuny-migrate.sh` setzen.
+   Ist der Umzug schon erledigt, erkennt `znuny-migrate.sh` das an der SysConfig und
+   überspringt den Vorab-Export.
 
 3. **Migration**
 
@@ -197,6 +198,13 @@ Verzeichnis in die Datensicherung aufnehmen!**
   ```
 
   Noch besser: die Anhänge vorher ins Dateisystem verschieben (siehe oben).
+- **OTRS 6: `StorageSwitch` bricht mit `Corrupt file: … (TicketID:…/ArticleID:…)` ab.**
+  Bei manchen Anhängen stimmt unter OTRS 6 die Prüfsumme nach dem Kopieren nicht,
+  Znuny 7.5 verschiebt dieselben Daten ohne Fehler. Der Anhang bleibt in der DB, es geht
+  nichts verloren. Abhilfe: `znuny-article-fs.sh --tolerant` überspringt solche
+  Artikel. `znuny-migrate.sh` macht das selbst und verschiebt die Reste nach dem
+  letzten Migrationsschritt mit Znuny 7.5. Das passiert auch, wenn der Export vorher
+  von Hand lief. Bis dahin bleibt `CheckAllStorageBackends` an.
 - **`StorageSwitch` ist langsam bei vielen kleinen Anhängen.** Hilfreich ist für die
   Dauer des Umzugs `innodb_flush_log_at_trx_commit = 2`. Das hat den Umzug etwa um den
   Faktor 5 beschleunigt. `znuny-article-fs.sh` setzt den Wert selbst und danach wieder

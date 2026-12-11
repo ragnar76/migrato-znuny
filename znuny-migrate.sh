@@ -222,6 +222,14 @@ resolve_version() {  # 6.1 -> 6.1.x (neuester Patchlevel), 7.5.2 -> 7.5.2, "7.4?
 
 current_target() { readlink "${BASE_DIR}/${LINK_NAME}"; }
 
+# Ist ArticleStorageFS eingestellt (z.B. durch znuny-article-fs.sh)?
+storage_is_fs() {
+    local v
+    v=$("${DB_CMD[@]}" "SELECT effective_value FROM sysconfig_modified
+                        WHERE name = 'Ticket::Article::Backend::MIMEBase::ArticleStorage'")
+    [[ $v == *ArticleStorageFS* ]]
+}
+
 # ---------------------------------------------------------------------------
 # Download
 # ---------------------------------------------------------------------------
@@ -471,10 +479,14 @@ case $cmd in
         if (( ARTICLE_TO_FS )) && ! state_done "article-fs"; then
             if grep -q '^znuny-' "$STATE_FILE"; then
                 warn "Migration läuft schon – Anhänge werden nicht mehr vorab verschoben"
+            elif storage_is_fs; then
+                log "Anhänge sind schon auf ArticleStorageFS umgestellt – Vorab-Export übersprungen"
             else
                 log "Verschiebe Anhänge ins Dateisystem (znuny-article-fs.sh)"
                 yes_arg=(); (( ASSUME_YES )) && yes_arg=(--yes)
-                bash "$SCRIPT_DIR/znuny-article-fs.sh" "${yes_arg[@]}" --no-start 2>&1 | tee -a "$LOG_FILE"
+                # --tolerant: Anhänge, an denen OTRS 6 scheitert ("Corrupt file"),
+                # bleiben in der DB und werden nach der Migration verschoben
+                bash "$SCRIPT_DIR/znuny-article-fs.sh" "${yes_arg[@]}" --tolerant --no-start 2>&1 | tee -a "$LOG_FILE"
                 [[ ${PIPESTATUS[0]} -eq 0 ]] || die "znuny-article-fs.sh fehlgeschlagen"
             fi
             state_mark "article-fs"
@@ -491,6 +503,19 @@ case $cmd in
                 [[ $a =~ ^[jJyY] ]] || { log "Angehalten nach znuny-${full}"; exit 0; }
             fi
         done
+        # Nachlauf: was unter OTRS 6 nicht verschoben werden konnte, jetzt mit Znuny
+        # (auch wenn znuny-article-fs.sh vorher von Hand lief)
+        if storage_is_fs && ! state_done "article-fs-final"; then
+            left=$("${DB_CMD[@]}" "SELECT (SELECT COUNT(*) FROM article_data_mime_attachment)
+                                        + (SELECT COUNT(*) FROM article_data_mime_plain)")
+            if (( left > 0 )); then
+                log "$left Anhänge/Roh-Mails noch in der DB – verschiebe sie jetzt mit $(current_target)"
+                yes_arg=(); (( ASSUME_YES )) && yes_arg=(--yes)
+                bash "$SCRIPT_DIR/znuny-article-fs.sh" "${yes_arg[@]}" --tolerant 2>&1 | tee -a "$LOG_FILE"
+                [[ ${PIPESTATUS[0]} -eq 0 ]] || die "znuny-article-fs.sh (Nachlauf) fehlgeschlagen"
+            fi
+            state_mark "article-fs-final"
+        fi
         log "Migration abgeschlossen: $(current_target)" ;;
     *)
         echo "Aufruf: $0 {download|migrate [--yes]|status}" >&2; exit 2 ;;
