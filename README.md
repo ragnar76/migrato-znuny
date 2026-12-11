@@ -20,6 +20,7 @@ und Perl 5.40. Die Datenbank war etwa 80 GB groß, die Anhänge lagen darin.
 | `znuny-article-fs.sh` | Verschiebt Anhänge und Roh-Mails aus der DB ins Dateisystem |
 | `znuny-apache.sh` | Stellt den Apache-VirtualHost von `/otrs/` auf `/znuny/` um |
 | `make_db.sh` | Legt die Datenbank und den Benutzer `otrs` an, z. B. vor dem Import eines Dumps |
+| `znuny-backup.sh` | Nächtliches Komplett-Backup ohne `backup.pl`: DB und Anhänge ungepackt, eine tar-Datei, optional Upload nach S3 |
 | `cleanup_test.sh` | Setzt einen Testlauf zurück: löscht DB, Znuny-Verzeichnisse und Anhänge, `/opt/otrs` zeigt wieder auf OTRS 6 |
 
 Alle Scripte laufen als `root`, schreiben ein Log nach `/var/backups/znuny-migration/`
@@ -200,6 +201,36 @@ Verzeichnis in die Datensicherung aufnehmen!**
   Dauer des Umzugs `innodb_flush_log_at_trx_commit = 2`. Das hat den Umzug etwa um den
   Faktor 5 beschleunigt. `znuny-article-fs.sh` setzt den Wert selbst und danach wieder
   zurück, auch bei einem Abbruch (`FAST_FLUSH=0` schaltet das ab).
+
+## Backup mit `znuny-backup.sh`
+
+`scripts/backup.pl` packt alles mit gzip oder bzip2. Eine Option ohne Kompression gibt
+es nicht, und ein Patch daran ist beim nächsten Update weg, weil `/opt/otrs` dann auf
+das neue Versionsverzeichnis zeigt. `znuny-backup.sh` macht dasselbe selbst:
+
+1. Datenbank-Dump, ungepackt, mit `--single-transaction` (keine Tabellensperren)
+2. danach die Anhänge als ungepacktes tar. In dieser Reihenfolge hat jeder Artikel
+   im Dump auch seine Datei im Backup.
+3. Anwendung und Config gepackt (klein)
+4. alles in eine Datei `otrs-fullbackup-<Datum>.tar`, optional Upload nach S3,
+   lokale Backups älter als `KEEP_DAYS` löschen
+
+Bucket und AWS-Profil gehören nicht ins Repo, sondern nach `/etc/znuny-backup.conf`:
+
+```bash
+S3_TARGET="s3://<bucket>/otrs/"
+AWS_PROFILE_NAME="<profil>"
+AWS_CLI="/usr/local/bin/aws"
+```
+
+Cron, z. B. jede Nacht um 1 Uhr:
+
+```
+0 1 * * * root /opt/migrato-znuny/znuny-backup.sh >/dev/null 2>&1
+```
+
+Das Log liegt neben dem Backup. Bricht das Script ab, endet es mit Exit-Code 1 und
+räumt das halbfertige Backup weg. Wie man zurückspielt, steht oben im Script.
 
 ## Testlauf wiederholen
 

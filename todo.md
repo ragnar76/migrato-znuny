@@ -49,5 +49,11 @@
 - [ ] `Net::SAML2` per cpanm installieren
 - [ ] `/var/lib/znuny/article` in die Datensicherung aufnehmen
 - [ ] in `znuny-migrate.sh` `DO_BACKUP=1` und `START_DAEMON=1` setzen
+- [ ] Backup umstellen: `znuny-backup.sh` statt gepatchtem `backup.pl` + eigenem Script
+  - [ ] `/etc/znuny-backup.conf` mit Bucket, AWS-Profil und Pfad zur aws-CLI anlegen
+  - [ ] einmal von Hand laufen lassen, Dauer notieren, Upload in S3 prüfen
+  - [ ] Restore auf dem Dev-System testen
+  - [ ] Cron-Eintrag des alten Backup-Scripts ersetzen
+  - [ ] bis dahin im gepatchten `backup.pl` von OTRS 6 `--single-transaction` ergänzen
 - [ ] Ausfallzeit mit dem Produktsupport abstimmen
 - [ ] Mail-Sperren auf der Produktion **nicht** übernehmen
